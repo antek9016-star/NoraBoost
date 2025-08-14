@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NoraBoost — protokoły noradrenaliny (z Firebase)</title>
+  <meta name="theme-color" content="#111" />
+  <style>
+    :root { --bg:#0e0e10; --card:#18181b; --muted:#a1a1aa; --fg:#fafafa; --accent:#7c3aed; --ok:#16a34a; --warn:#f59e0b; --bad:#ef4444; }
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#0b0b0c,#121214);color:var(--fg);font:15px/1.5 system-ui,Segoe UI,Roboto,Inter,Arial}
+    header{position:sticky;top:0;background:#0e0e10cc;backdrop-filter: blur(6px);display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #222}
+    h1{font-size:18px;margin:0} .muted{color:var(--muted)} .pill{padding:6px 10px;border:1px solid #333;border-radius:999px}
+    main{max-width:960px;margin:20px auto;padding:0 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+    .card{background:var(--card);border:1px solid #262626;border-radius:14px;padding:14px;box-shadow:0 10px 30px #0006}
+    .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    button{cursor:pointer;border:1px solid #2d2d2d;background:#1f1f22;color:var(--fg);padding:10px 12px;border-radius:10px}
+    button.primary{background:var(--accent);border-color:#6d28d9}
+    button.ghost{background:transparent}
+    button.ok{background:var(--ok);border-color:#128039}
+    button.warn{background:var(--warn);border-color:#b47a09}
+    .timer{font-variant-numeric:tabular-nums;font-size:24px}
+    progress{width:100%;height:10px;border-radius:999px;overflow:hidden}
+    progress::-webkit-progress-bar{background:#222}
+    progress::-webkit-progress-value{background:var(--accent)}
+    label{display:block;margin:6px 0 4px}
+    input,select,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #2d2d2d;background:#121214;color:var(--fg)}
+    textarea{resize:vertical}
+    .tiny{font-size:12px} .center{text-align:center}
+    .badge{font-size:12px;background:#202023;border:1px solid #2b2b2f;padding:4px 8px;border-radius:999px}
+    .streak{font-size:28px}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .danger{color:var(--bad)}
+    footer{max-width:960px;margin:24px auto;padding:0 16px 60px;color:var(--muted)}
+    a{color:#c4b5fd}
+    /* Plan dnia */
+    #dayPlanCard ol{margin:0 0 0 18px;padding:0;display:flex;flex-direction:column;gap:8px}
+    #dayPlanCard li{margin:0}
+    #dayPlanCard input[type="checkbox"]{width:auto;margin-right:8px;transform:scale(1.2)}
+    .taskline{display:flex;align-items:flex-start;gap:10px}
+    .taskdesc{margin-left:26px}
+    /* Auth */
+    .authCard input{margin-bottom:8px}
+    .userInfo{display:flex;gap:8px;align-items:center}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <h1>⚡ NoraBoost</h1>
+      <span class="pill muted" id="appMode">MVP — lokalny</span>
+    </div>
+    <div class="row">
+      <span class="badge" id="dateBadge"></span>
+      <span class="badge">NE-score: <b id="neScore">0</b></span>
+      <span class="badge">Seria: <b class="streak" id="streak">0</b> 🔥</span>
+      <button class="ghost tiny" id="resetBtn" title="Wyczyść dane">Reset lokalny</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- AUTH -->
+    <section class="card authCard" id="authCard">
+      <h2>🔐 Konto</h2>
+      <div id="signedOut">
+        <input id="email" placeholder="Email" type="email"/>
+        <input id="password" placeholder="Hasło (min 6 znaków)" type="password"/>
+        <div class="row">
+          <button id="registerBtn" class="primary">Zarejestruj</button>
+          <button id="loginBtn">Zaloguj</button>
+        </div>
+        <div class="tiny muted" style="margin-top:8px">Dane będą synchronizowane w Firestore (users/{uid}/state). Użyj testowego konta jeśli chcesz eksperymentować.</div>
+      </div>
+      <div id="signedIn" style="display:none;">
+        <div class="userInfo">
+          <span class="badge" id="userEmail">—</span>
+          <button id="logoutBtn" class="ghost">Wyloguj</button>
+          <button id="syncNow" class="ghost">Sync</button>
+          <button id="deleteAccountLocal" class="ghost">Usuń zapis lokalny</button>
+        </div>
+        <div class="tiny muted" style="margin-top:8px">Po zalogowaniu dane będą zapisywane w Twoim dokumencie w Firestore.</div>
+      </div>
+    </section>
+   
+    <!-- PLAN DNIA (CHECKLISTA) -->
+    <section class="card" id="dayPlanCard">
+      <h2>📋 Plan dnia — protokół NE</h2>
+      <ol>
+        <li>
+          <label class="taskline">
+            <input type="checkbox" id="taskLight">
+            <div>
+              🌅 <b>Światło poranne — <span id="taskLightGoal">10</span> min</b>
+              <div class="tiny muted taskdesc">Wyjdź na zewnątrz do 30 min po pobudce. Bez okularów przeciwsłonecznych. Patrz w jasne niebo (nie w słońce).</div>
+            </div>
+          </label>
+        </li>
+        <li>
+          <label class="taskline">
+            <input type="checkbox" id="taskHiit">
+            <div>
+              🏃 <b>HIIT — <span id="taskHiitRounds">8</span> rund (<span id="taskHiitModeLabel">20:10</span>)</b>
+              <div class="tiny muted taskdesc">20 s maks/30 s mocno → odpoczynek wg trybu. Rozgrzewka obowiązkowa.</div>
+            </div>
+          </label>
+        </li>
+        <li>
+          <label class="taskline">
+            <input type="checkbox" id="taskCold">
+            <div>
+              🧊 <b>Zimny prysznic — <span id="taskColdGoal">2</span> min</b>
+              <div class="tiny muted taskdesc">Stopniowo schładzaj wodę. Przerwij przy drętwieniu palców, bólu w klatce lub dreszczach nie do opanowania.</div>
+            </div>
+          </label>
+        </li>
+        <li>
+          <label class="taskline">
+            <input type="checkbox" id="taskBreath">
+            <div>
+              🫁 <b>Box breathing — <span id="taskBreathGoal">8</span> cykli</b>
+              <div class="tiny muted taskdesc">Wdech 4 s → zatrzymaj 4 s → wydech 4 s → zatrzymaj 4 s. Nie wykonuj pod wodą.</div>
+            </div>
+          </label>
+        </li>
+        <li>
+          <label class="taskline">
+            <input type="checkbox" id="taskCaff">
+            <div>
+              ☕ <b>Kofeina po 60+ min od wstania</b>
+              <div class="tiny muted taskdesc">Zaloguj w apce (podaj opóźnienie). Za ≥60 min dostajesz punkty i to zadanie zalicza się samo.</div>
+            </div>
+          </label>
+        </li>
+        <li>
+          <label class="taskline">
+            <input type="checkbox" id="taskSleep">
+            <div>
+              😴 <b>Sen 7–9 h (ostatnia noc)</b>
+              <div class="tiny muted taskdesc">Zapisz liczbę godzin. Jeśli 7–9 h — zadanie zalicza się samo.</div>
+            </div>
+          </label>
+        </li>
+      </ol>
+      <div class="tiny muted" style="margin-top:6px">Checkboxy synchronizują się z przyciskami/timerami poniżej. Punkty naliczają się tylko raz na zadanie.</div>
+    </section>
+
+    <!-- (reszta aplikacji: cele, timery, etc.) -->
+    <!-- ONBOARDING / CEL -->
+    <section class="card" id="goalsCard">
+      <h2>Cel dnia</h2>
+      <p class="muted tiny">Ustal minimum działań. Zrób je wcześnie, nie odkładaj.</p>
+      <div class="grid2">
+        <div>
+          <label>Min. interwałów HIIT (rundy)</label>
+          <input type="number" id="goalHiit" min="0" value="4"/>
+        </div>
+        <div>
+          <label>Zimno (minuty)</label>
+          <input type="number" id="goalCold" min="0" value="2"/>
+        </div>
+        <div>
+          <label>Światło poranne (minuty)</label>
+          <input type="number" id="goalLight" min="0" value="10"/>
+        </div>
+        <div>
+          <label>Oddech — box (cykle)</label>
+          <input type="number" id="goalBreath" min="0" value="8"/>
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="saveGoals">Zapisz cele</button>
+        <span class="muted tiny">Cele wpływają na dzienny NE-score.</span>
+      </div>
+    </section>
+
+    <!-- PORANNE ŚWIATŁO -->
+    <section class="card" id="lightCard">
+      <h2>🌅 Światło poranne</h2>
+      <p class="tiny muted">Wyjdź na zewnątrz. Bez okularów przeciwsłonecznych. 5–15 minut.</p>
+      <div class="row">
+        <button id="lightStart" class="primary">Start</button>
+        <span class="timer" id="lightTimer">00:00</span>
+      </div>
+      <progress id="lightProg" value="0" max="600"></progress>
+      <div class="row">
+        <button id="lightDone" class="ok">Zaliczone</button>
+        <span class="badge">Cel: <span id="lightGoalView">10</span> min</span>
+      </div>
+    </section>
+
+    <!-- ZIMNO -->
+    <section class="card" id="coldCard">
+      <h2>🧊 Zimno (prysznic / kąpiel)</h2>
+      <p class="tiny muted">Bez hiperwentylacji pod wodą. Zacznij powoli. Przerwij jeśli czujesz odrętwienie/ból klatki.</p>
+      <div class="row">
+        <button id="coldStart" class="primary">Start</button>
+        <span class="timer" id="coldTimer">00:00</span>
+        <button id="coldStop" class="ghost">Stop</button>
+      </div>
+      <progress id="coldProg" value="0" max="600"></progress>
+      <div class="row">
+        <label for="coldTarget" class="tiny muted">Cel (min)</label>
+        <input type="number" id="coldTarget" min="1" value="2" />
+        <button id="coldDone" class="ok">Zaliczone</button>
+      </div>
+    </section>
+
+    <!-- HIIT -->
+    <section class="card" id="hiitCard">
+      <h2>🏃 HIIT — 20:10 (tabata) lub 30:30</h2>
+      <p class="tiny muted">Rozgrzewka! Osoby z problemami kardiologicznymi: najpierw lekarz. Użyj sprintów, roweru, skakanki itp.</p>
+      <div class="row">
+        <select id="hiitMode">
+          <option value="20_10">20s MAX / 10s luz</option>
+          <option value="30_30">30s mocno / 30s luz</option>
+        </select>
+        <input type="number" id="hiitRounds" min="1" value="8" />
+        <button id="hiitStart" class="primary">Start sesji</button>
+      </div>
+      <div class="center" style="margin-top:6px">
+        <div class="timer" id="hiitClock">00:00</div>
+        <div id="hiitPhase" class="badge">Gotowość</div>
+      </div>
+      <progress id="hiitProg" value="0" max="1"></progress>
+      <div class="row center" style="justify-content:center;margin-top:6px">
+        <span class="badge">Runda: <b id="hiitRound">0</b></span>
+        <button id="hiitAbort" class="ghost">Przerwij</button>
+        <button id="hiitDone" class="ok">Zaliczone</button>
+      </div>
+    </section>
+
+    <!-- ODDECH — BOX -->
+    <section class="card" id="breathCard">
+      <h2>🫁 Box breathing 4-4-4-4</h2>
+      <p class="tiny muted">Nie rób pod wodą. Jeśli kręci się w głowie — przerwij.</p>
+      <div class="row">
+        <input type="number" id="breathCycles" min="1" value="8" />
+        <button id="breathStart" class="primary">Start</button>
+        <span class="timer" id="breathTimer">00</span>
+      </div>
+      <progress id="breathProg" value="0" max="1"></progress>
+      <div class="center" style="margin-top:6px">
+        <div id="breathPhase" class="badge">Wdech</div>
+        <button id="breathDone" class="ok">Zaliczone</button>
+      </div>
+    </section>
+
+    <!-- KOFI / SEN -->
+    <section class="card" id="caffCard">
+      <h2>☕ Kofeina / Sen</h2>
+      <div class="grid2">
+        <div>
+          <label class="tiny muted">Pierwsza kofeina po (min od pobudki)</label>
+          <input type="number" id="caffDelay" min="0" value="90" />
+          <button id="caffLog" class="primary">Zaloguj kawę</button>
+          <div class="tiny muted" id="caffInfo"></div>
+        </div>
+        <div>
+          <label class="tiny muted">Sen ostatniej nocy (h)</label>
+          <input type="number" id="sleepHours" min="0" step="0.25" value="7.5" />
+          <button id="sleepSave" class="primary">Zapisz sen</button>
+          <div class="tiny muted" id="sleepInfo"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DZIENNIK / HUMOR -->
+    <section class="card" id="journalCard">
+      <h2>📝 Dziennik</h2>
+      <textarea id="journal" rows="5" placeholder="Jak się czuję? Energia, skupienie, nastrój."></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="journalSave" class="primary">Zapisz notatkę</button>
+        <button id="exportBtn" class="ghost">Eksportuj .json</button>
+      </div>
+      <div class="tiny muted" id="lastSaved"></div>
+    </section>
+
+    <!-- POSTĘP -->
+    <section class="card" id="progressCard">
+      <h2>📈 Postęp</h2>
+      <div class="tiny muted">Realizacja dzisiaj</div>
+      <div class="row">
+        <span class="badge">Światło: <b id="chkLight">✗</b></span>
+        <span class="badge">Zimno: <b id="chkCold">✗</b></span>
+        <span class="badge">HIIT: <b id="chkHiit">✗</b></span>
+        <span class="badge">Oddech: <b id="chkBreath">✗</b></span>
+        <span class="badge">Kofeina 60+: <b id="chkCaff">✗</b></span>
+        <span class="badge">Sen 7–9h: <b id="chkSleep">✗</b></span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="completeDay" class="ok">Zamknij dzień</button>
+        <button id="undoDay" class="ghost">Cofnij</button>
+      </div>
+      <div class="tiny muted" id="progressInfo"></div>
+    </section>
+  </main>
+
+  <footer>
+    <p><b>Bezpieczniej:</b> przerwij przy bólu w klatce, duszności, mrowieniu kończyn, zaburzeniach rytmu. Zimno i interwały potrafią być intensywne — rozsądek przede wszystkim.</p>
+    <p class="tiny">© NoraBoost — wersja demo (open-source). Dane są lokalne na Twoim urządzeniu oraz (opcjonalnie) w Firestore.</p>
+  </footer>
+
+  <!-- Firebase SDK + aplikacja -->
+  <script type="module">
+    // -------------------------
+    // 1) Firebase: importy
+    // -------------------------
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    // -------------------------
+    // 2) Wstaw swój config tutaj
+    // -------------------------
+    const firebaseConfig = {
+      apiKey: "AIzaSyBiNzLf45Il_K9d-6OxbLLLyIF-u-xXULA",
+  authDomain: "noraboost-e34f5.firebaseapp.com",
+  projectId: "noraboost-e34f5",
+  storageBucket: "noraboost-e34f5.firebasestorage.app",
+  messagingSenderId: "1079467206175",
+  appId: "1:1079467206175:web:0cb0abf5cdcbbb0e66572a",
+  measurementId: "G-EYFQEPBTVM"
+    };
+    // Jeśli nie chcesz korzystać z Firebase, pozostaw pola fikcyjne — apka działa lokalnie.
+
+    let firebaseEnabled = true;
+    try {
+      const app = initializeApp(firebaseConfig);
+      var auth = getAuth(app);
+      var db = getFirestore(app);
+    } catch(e){
+      console.warn('Firebase init failed:', e);
+      firebaseEnabled = false;
+      document.getElementById('appMode').textContent = 'Lokalny (Firebase nieaktywny)';
+    }
+
+    // -------------------------
+    // 3) UTIL
+    // -------------------------
+    const el = id => document.getElementById(id);
+    const fmt = s => String(s).padStart(2,'0');
+    const todayKey = () => new Date().toISOString().slice(0,10);
+    const localStore = {
+      load(){ return JSON.parse(localStorage.getItem('noraboost')||'{}') },
+      save(d){ localStorage.setItem('noraboost', JSON.stringify(d)) }
+    };
+
+    // -------------------------
+    // 4) DOM: auth buttons
+    // -------------------------
+    el('registerBtn').onclick = async () => {
+      if (!firebaseEnabled) return alert('Firebase nie jest skonfigurowany.');
+      try {
+        await createUserWithEmailAndPassword(auth, el('email').value, el('password').value);
+      } catch(e){ alert(e.message); }
+    };
+    el('loginBtn').onclick = async () => {
+      if (!firebaseEnabled) return alert('Firebase nie jest skonfigurowany.');
+      try {
+        await signInWithEmailAndPassword(auth, el('email').value, el('password').value);
+      } catch(e){ alert(e.message); }
+    };
+    el('logoutBtn').onclick = async () => {
+      if (!firebaseEnabled) { alert('Brak Firebase — tylko lokalne wylogowanie.'); return; }
+      await signOut(auth);
+    };
+    el('syncNow').onclick = async () => {
+      if (!firebaseEnabled) return alert('Firebase nie jest skonfigurowany.');
+      const user = auth.currentUser;
+      if (!user) return alert('Nie jesteś zalogowany');
+      await cloudSave(user.uid);
+      toast('Zsynchronizowano z chmurą.');
+    };
+    el('deleteAccountLocal').onclick = ()=> {
+      if (!confirm('Usunąć tylko lokalny zapis? (konto Firebase zostanie nienaruszone)')) return;
+      localStorage.removeItem('noraboost');
+      location.reload();
+    };
+
+    // -------------------------
+    // 5) STATE (rozszerzone)
+    // -------------------------
+    const defaults = {
+      goals:{hiit:4,cold:2,light:10,breath:8},
+      done:{light:false,cold:false,hiit:false,breath:false,caff:false,sleep:false},
+      hiit:{mode:'20_10',rounds:8},
+      logs:{caffeine:[],sleep:[],journal:[],days:[]},
+      streak:0, neScore:0, lastDay: null
+    };
+    const state = Object.assign({}, defaults, localStore.load());
+    state.done = Object.assign({caff:false,sleep:false}, state.done||{});
+    state.logs = Object.assign({caffeine:[],sleep:[],journal:[],days:[]}, state.logs||{});
+
+    // -------------------------
+    // 6) Cloud helpers
+    // -------------------------
+    async function cloudSave(uid){
+      if (!firebaseEnabled || !uid) return;
+      try {
+        // zmniejszamy payload — zapisujemy tylko przydatne pola
+        const cloudState = {
+          goals: state.goals,
+          done: state.done,
+          hiit: state.hiit,
+          logs: state.logs,
+          streak: state.streak,
+          neScore: state.neScore,
+          lastDay: state.lastDay,
+          updated: new Date().toISOString()
+        };
+        await setDoc(doc(db, 'users', uid, 'meta', 'state'), cloudState);
+      } catch(e){
+        console.warn('cloudSave error', e);
+      }
+    }
+    async function cloudLoad(uid){
+      if (!firebaseEnabled || !uid) return null;
+      try {
+        const docRef = doc(db, 'users', uid, 'meta', 'state');
+        const snap = await getDoc(docRef);
+        if (!snap.exists()) return null;
+        return snap.data();
+      } catch(e){
+        console.warn('cloudLoad error', e);
+        return null;
+      }
+    }
+
+    // -------------------------
+    // 7) Persist (local + cloud)
+    // -------------------------
+    let saveTimer = null;
+    function persist(autosync=true){
+      localStore.save(state);
+      renderAll();
+      // zapis lokalny natychmiastowy; cloud async jeśli zalogowany
+      if (!firebaseEnabled) return;
+      if (!autosync) return;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(async ()=>{
+        const user = auth && auth.currentUser;
+        if (user) await cloudSave(user.uid);
+      }, 600); // batch zapisu przy krótkich zmianach
+    }
+
+    // -------------------------
+    // 8) RENDER
+    // -------------------------
+    function renderHeader(){
+      el('neScore').textContent = state.neScore|0;
+      el('streak').textContent = state.streak|0;
+      el('dateBadge').textContent = new Date().toLocaleDateString('pl-PL',{weekday:'short', day:'2-digit', month:'2-digit'});
+    }
+    function renderProgressBadges(){
+      el('chkLight').textContent = state.done.light ? '✓' : '✗';
+      el('chkCold').textContent = state.done.cold ? '✓' : '✗';
+      el('chkHiit').textContent = state.done.hiit ? '✓' : '✗';
+      el('chkBreath').textContent = state.done.breath ? '✓' : '✗';
+      el('chkCaff').textContent = state.done.caff ? '✓' : '✗';
+      el('chkSleep').textContent = state.done.sleep ? '✓' : '✗';
+    }
+    function renderGoals(){
+      el('lightGoalView').textContent = state.goals.light;
+      el('goalHiit').value = state.goals.hiit;
+      el('goalCold').value = state.goals.cold;
+      el('goalLight').value = state.goals.light;
+      el('goalBreath').value = state.goals.breath;
+      el('hiitMode').value = state.hiit.mode;
+      el('hiitRounds').value = state.hiit.rounds;
+      el('taskLightGoal').textContent = state.goals.light;
+      el('taskColdGoal').textContent = state.goals.cold;
+      el('taskBreathGoal').textContent = state.goals.breath;
+      el('taskHiitRounds').textContent = state.hiit.rounds;
+      el('taskHiitModeLabel').textContent = state.hiit.mode==='20_10'?'20:10':'30:30';
+    }
+    function renderChecklist(){
+      el('taskLight').checked  = !!state.done.light;
+      el('taskCold').checked   = !!state.done.cold;
+      el('taskHiit').checked   = !!state.done.hiit;
+      el('taskBreath').checked = !!state.done.breath;
+      el('taskCaff').checked   = !!state.done.caff;
+      el('taskSleep').checked  = !!state.done.sleep;
+    }
+    function renderAuthUI(user){
+      if (user){
+        el('signedOut').style.display = 'none';
+        el('signedIn').style.display = 'block';
+        el('userEmail').textContent = user.email || user.uid;
+        document.getElementById('appMode').textContent = 'Zalogowany — synchronizacja';
+      } else {
+        el('signedOut').style.display = 'block';
+        el('signedIn').style.display = 'none';
+        document.getElementById('appMode').textContent = firebaseEnabled ? 'MVP — lokalny' : 'Lokalny (Firebase nieaktywny)';
+      }
+    }
+    function renderAll(){
+      renderHeader();
+      renderProgressBadges();
+      renderGoals();
+      renderChecklist();
+      el('progressInfo').textContent = '';
+    }
+    renderAll();
+
+    // Reset danych
+    el('resetBtn').onclick = () => {
+      if (!confirm('Skasować lokalne dane?')) return;
+      localStorage.removeItem('noraboost');
+      location.reload();
+    };
+
+    // -------------------------
+    // 9) AWARD / SCORE
+    // -------------------------
+    const POINTS = { light:10, cold:12, hiit:14, breath:8, caff:3, sleep:2 };
+    function award(kind, pointsOverride){
+      const points = pointsOverride ?? POINTS[kind] ?? 0;
+      if (state.done[kind]) { toast('To już zaliczone dziś.'); return; }
+      state.done[kind] = true;
+      state.neScore = (state.neScore|0) + (points|0);
+      el('progressInfo').textContent = `Zaliczone: ${kind.toUpperCase()} (+${points})`;
+      persist(true);
+    }
+    function unaward(kind){
+      toast('Odznaczenie nie cofa punktów. Użyj „Cofnij dzień”, jeśli to pomyłka.');
+      renderChecklist();
+    }
+
+    // -------------------------
+    // 10) CHECKLIST HANDLERS
+    // -------------------------
+    el('taskLight').addEventListener('change', e=> e.target.checked ? award('light') : unaward('light'));
+    el('taskCold').addEventListener('change',  e=> e.target.checked ? award('cold')  : unaward('cold'));
+    el('taskHiit').addEventListener('change',  e=> e.target.checked ? award('hiit')  : unaward('hiit'));
+    el('taskBreath').addEventListener('change',e=> e.target.checked ? award('breath'): unaward('breath'));
+    el('taskCaff').addEventListener('change', e=> e.target.checked ? award('caff') : unaward('caff'));
+    el('taskSleep').addEventListener('change',e=> e.target.checked ? award('sleep'): unaward('sleep'));
+
+    // -------------------------
+    // 11) Timery: light / cold / hiit / breath
+    // (bez zmian — jak wcześniej, tylko persist())
+    // -------------------------
+    let lightInt=null, lightSec=0;
+    el('lightStart').onclick = () => {
+      clearInterval(lightInt);
+      lightSec = 0;
+      el('lightProg').max = state.goals.light*60 || 600;
+      lightInt = setInterval(()=>{
+        lightSec++; el('lightTimer').textContent = `${fmt(Math.floor(lightSec/60))}:${fmt(lightSec%60)}`;
+        el('lightProg').value = lightSec;
+      }, 1000);
+    };
+    el('lightDone').onclick = () => {
+      clearInterval(lightInt);
+      const target = state.goals.light*60;
+      if(lightSec >= (target||300)) award('light', POINTS.light);
+      else award('light', Math.max(6, Math.floor(POINTS.light/2)));
+      lightSec = 0; el('lightTimer').textContent = '00:00'; el('lightProg').value = 0;
+    };
+
+    let coldInt=null, coldSec=0;
+    el('coldStart').onclick = () => {
+      clearInterval(coldInt);
+      coldSec = 0;
+      el('coldProg').max = (Number(el('coldTarget').value)||2)*60;
+      coldInt = setInterval(()=> {
+        coldSec++; el('coldTimer').textContent = `${fmt(Math.floor(coldSec/60))}:${fmt(coldSec%60)}`;
+        el('coldProg').value = coldSec;
+      }, 1000);
+    };
+    el('coldStop').onclick = () => { clearInterval(coldInt); };
+    el('coldDone').onclick = () => {
+      clearInterval(coldInt);
+      const needed = (Number(el('coldTarget').value)||2)*60;
+      if(coldSec >= needed) award('cold', POINTS.cold);
+      else award('cold', Math.max(6, Math.floor(POINTS.cold/2)));
+      coldSec=0; el('coldTimer').textContent='00:00'; el('coldProg').value=0;
+    };
+
+    // HIIT
+    let hiitInt=null, hiitPhase='gotowy', hiitLeft=0, hiitRound=0, hiitTotal=1;
+    function setHiitPhase(phase, secs){
+      hiitPhase = phase; hiitLeft = secs; el('hiitPhase').textContent = phase.toUpperCase();
+    }
+    function tickHiit(){
+      if (hiitLeft<=0){
+        if (hiitPhase==='WYSIŁEK'){
+          setHiitPhase('ODPOCZYNEK', restSecs());
+        } else {
+          hiitRound++;
+          el('hiitRound').textContent = hiitRound;
+          if (hiitRound > state.hiit.rounds){ endHiit(true); return; }
+          setHiitPhase('WYSIŁEK', workSecs());
+        }
+      }
+      el('hiitClock').textContent = `${fmt(Math.floor(hiitLeft/60))}:${fmt(hiitLeft%60)}`;
+      el('hiitProg').max = hiitTotal; el('hiitProg').value = (hiitTotal - (hiitRound-1 + (hiitPhase==='ODPOCZYNEK'?0.5:0)));
+      hiitLeft--;
+    }
+    function workSecs(){ return el('hiitMode').value==='20_10' ? 20 : 30; }
+    function restSecs(){ return el('hiitMode').value==='20_10' ? 10 : 30; }
+    el('hiitStart').onclick = () => {
+      state.hiit.mode = el('hiitMode').value;
+      state.hiit.rounds = Number(el('hiitRounds').value)||8;
+      el('taskHiitRounds').textContent = state.hiit.rounds;
+      el('taskHiitModeLabel').textContent = state.hiit.mode==='20_10'?'20:10':'30:30';
+      hiitTotal = state.hiit.rounds;
+      hiitRound = 1; el('hiitRound').textContent = hiitRound;
+      setHiitPhase('WYSIŁEK', workSecs());
+      clearInterval(hiitInt);
+      hiitInt = setInterval(tickHiit, 1000);
+    };
+    function endHiit(success){
+      clearInterval(hiitInt);
+      el('hiitClock').textContent='00:00'; el('hiitPhase').textContent='Gotowość'; el('hiitProg').value=0; el('hiitRound').textContent='0';
+      if (success) award('hiit', POINTS.hiit);
+    }
+    el('hiitAbort').onclick = ()=> endHiit(false);
+    el('hiitDone').onclick = ()=> award('hiit', Math.max(10, Math.floor(POINTS.hiit*0.7)));
+
+    // BREATH
+    let breathInt=null, bPhase=0, bLeft=4, bCycle=0, bTarget=8;
+    const bLabels=['WDECH','ZATRZYMAJ','WYDECH','ZATRZYMAJ'];
+    function tickBreath(){
+      if (bLeft<=0){
+        bPhase = (bPhase+1)%4; bLeft=4;
+        if (bPhase===0){ bCycle++; el('breathTimer').textContent = String(bCycle); el('breathProg').value=bCycle; }
+        el('breathPhase').textContent = bLabels[bPhase];
+        if (bCycle>=bTarget){ clearInterval(breathInt); award('breath', POINTS.breath); return; }
+      }
+      bLeft--;
+    }
+    el('breathStart').onclick = ()=>{
+      bTarget = Number(el('breathCycles').value)||8;
+      el('breathProg').max = bTarget;
+      bPhase=0;bLeft=4;bCycle=0;
+      el('breathPhase').textContent = bLabels[bPhase];
+      clearInterval(breathInt);
+      breathInt = setInterval(tickBreath, 1000);
+    };
+    el('breathDone').onclick = ()=> award('breath', Math.max(6, Math.floor(POINTS.breath*0.75)));
+
+    // CAFFEINE / SLEEP
+    el('caffLog').onclick = ()=>{
+      const delay = Number(el('caffDelay').value)||0;
+      const entry = {date: todayKey(), delay};
+      state.logs.caffeine.push(entry);
+      persist(true);
+      el('caffInfo').textContent = `Zapisano: ${delay} min po pobudce.`;
+      if (delay>=60) award('caff', POINTS.caff);
+    };
+    el('sleepSave').onclick = ()=>{
+      const h = Number(el('sleepHours').value)||0;
+      const entry = {date: todayKey(), hours:h};
+      state.logs.sleep.push(entry);
+      persist(true);
+      el('sleepInfo').textContent = `Sen: ${h.toFixed(2)} h.`;
+      if (h>=7 && h<=9) award('sleep', POINTS.sleep);
+    };
+
+    // JOURNAL / EXPORT
+    el('journalSave').onclick = ()=>{
+      const txt = document.getElementById('journal').value.trim();
+      if(!txt) return;
+      state.logs.journal.push({date: new Date().toISOString(), text: txt});
+      persist(true);
+      el('lastSaved').textContent = 'Zapisano o ' + new Date().toLocaleTimeString('pl-PL');
+      document.getElementById('journal').value='';
+    };
+    el('exportBtn').onclick = ()=>{
+      const data = new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
+      const url = URL.createObjectURL(data);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'noraboost-export.json';
+      a.click(); URL.revokeObjectURL(url);
+    };
+
+    // DAY COMPLETE / STREAK / SCORE
+    function resetDayFlags(){
+      state.done = {light:false,cold:false,hiit:false,breath:false,caff:false,sleep:false};
+    }
+    function closeDay(manual=false){
+      const k = todayKey();
+      const goals = state.goals;
+      const success = (state.done.light || goals.light===0)
+                   && (state.done.cold  || goals.cold===0)
+                   && (state.done.hiit  || goals.hiit===0)
+                   && (state.done.breath|| goals.breath===0);
+      state.logs.days.push({date:k, success, score:state.neScore});
+      if (state.lastDay && state.lastDay !== k){
+        const diff = (new Date(k) - new Date(state.lastDay)) / 86400000;
+        if (diff===1 && success) state.streak = (state.streak|0)+1;
+        else state.streak = success ? 1 : 0;
+      } else {
+        state.streak = success ? (state.streak||1) : 0;
+      }
+      state.lastDay = k;
+      if (manual) el('progressInfo').textContent = success ? 'Dzień zamknięty ✅' : 'Dzień zamknięty — cele NIEpełne';
+      resetDayFlags();
+      persist(true);
+    }
+    el('completeDay').onclick = ()=> closeDay(true);
+    el('undoDay').onclick = ()=>{
+      const last = state.logs.days.pop();
+      if(last){ state.streak = Math.max(0, state.streak-1); persist(true); el('progressInfo').textContent='Cofnięto ostatni dzień.'; }
+    };
+
+    // Autoodświeżenie daty / północ
+    setInterval(()=> {
+      const nowKey = todayKey();
+      if (state.lastDay !== nowKey && new Date().getHours()===0){
+        state.neScore = 0; state.lastDay = nowKey;
+        resetDayFlags(); persist(true);
+      }
+    }, 60_000);
+
+    function toast(msg){
+      const t = document.createElement('div');
+      t.textContent = msg;
+      Object.assign(t.style,{position:'fixed',bottom:'20px',left:'50%',transform:'translateX(-50%)',background:'#222',padding:'10px 14px',border:'1px solid #333',borderRadius:'10px',zIndex:9999});
+      document.body.appendChild(t);
+      setTimeout(()=>t.remove(),2000);
+    }
+
+    // -------------------------
+    // 12) Auth state listener: merge cloud <-> local
+    // -------------------------
+    if (firebaseEnabled){
+      onAuthStateChanged(auth, async (user) => {
+        renderAuthUI(user);
+        if (user){
+          // attempt to load cloud state and merge
+          const remote = await cloudLoad(user.uid);
+          if (remote){
+            // prosty merge: prefer remote for most recent data (but zachowaj lokalne pola, żeby nie stracić nic)
+            // Jeśli chcesz inaczej — zmień politykę merge.
+            state.goals = remote.goals || state.goals;
+            state.done = remote.done || state.done;
+            state.hiit = remote.hiit || state.hiit;
+            state.logs = remote.logs || state.logs;
+            state.streak = (typeof remote.streak !== 'undefined') ? remote.streak : state.streak;
+            state.neScore = (typeof remote.neScore !== 'undefined') ? remote.neScore : state.neScore;
+            state.lastDay = remote.lastDay || state.lastDay;
+            persist(false); // zapis lokalny bez natychmiastowego cloudSave (bo i tak mamy cloud)
+            toast('Załadowano postęp z chmury.');
+          } else {
+            // brak remote — push aktualny lokalny stan do chmury
+            await cloudSave(user.uid);
+            toast('Utworzono zapis w chmurze.');
+          }
+        } else {
+          // wylogowano — nic specjalnego
+          renderAll();
+        }
+      });
+    } else {
+      // brak Firebase — normalna lokalna praca
+      renderAuthUI(null);
+    }
+  </script>
+</body>
+</html>
